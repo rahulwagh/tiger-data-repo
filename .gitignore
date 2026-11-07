@@ -1,0 +1,7 @@
+.env
+.idea/
+brief/
+docs/
+.DS_Store
+.claude/
+tiger-data-notes.txt

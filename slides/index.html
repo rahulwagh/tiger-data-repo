@@ -1,0 +1,1081 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Postgres for DevOps Engineers — step by step</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Inter', sans-serif;
+    background: #ffffff;
+    color: #1a1a2e;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 80px;
+  }
+  .slide { width: 100%; max-width: 1280px; }
+
+  .step-badge {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 20px;
+    padding: 6px 16px; font-size: 13px; font-weight: 700; color: #4f46e5;
+    letter-spacing: 1px; text-transform: uppercase; margin-bottom: 18px;
+  }
+  .step-badge .num {
+    background: #4f46e5; color: #fff; width: 22px; height: 22px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; font-size: 12px;
+  }
+  .headline { font-size: 38px; font-weight: 800; color: #1e1b4b; margin-bottom: 6px; letter-spacing: -0.5px; }
+  .subtext  { font-size: 18px; color: #6b7280; margin-bottom: 26px; line-height: 1.5; }
+
+  .diagram { width: 100%; }
+  .diagram svg { width: 100%; height: auto; display: block; }
+
+  .cmd {
+    margin-top: 22px;
+    background: #1e1e2e; border-radius: 10px; padding: 14px 22px;
+    font-family: 'JetBrains Mono', monospace; font-size: 15px; color: #cdd6f4;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+    white-space: pre;
+  }
+  .cmd .p { color: #a6e3a1; margin-right: 10px; }
+  .cmd .h { color: #f9e2af; }
+  .cmd.hidden { display: none; }
+
+  .rail {
+    position: fixed; bottom: 18px; left: 0; right: 0;
+    display: flex; justify-content: center; gap: 8px;
+  }
+  .rail span {
+    width: 10px; height: 10px; border-radius: 50%; background: #e5e7eb; cursor: pointer;
+  }
+  .rail span.on { background: #4f46e5; }
+  .hint { position: fixed; bottom: 16px; right: 24px; font-size: 12px; color: #9ca3af; }
+  @media print, (max-width: 900px) { .rail, .hint { display: none; } }
+</style>
+</head>
+<body>
+<div class="slide">
+  <div class="step-badge"><span class="num" id="num">1</span><span id="label">Step</span></div>
+  <div class="headline" id="headline"></div>
+  <div class="subtext" id="subtext"></div>
+  <div class="diagram" id="diagram"></div>
+  <div class="cmd" id="cmd"></div>
+</div>
+<div class="rail" id="rail"></div>
+<div class="hint">← → to step &nbsp;·&nbsp; ?step=N</div>
+
+<script>
+// ───────────────────────── palette ─────────────────────────
+const INK    = '#1e1b4b';
+const SOFT   = '#6b7280';
+const LINE   = '#cbd5e1';
+const INDIGO = '#4f46e5';
+const TIGER  = '#f97316';   // Tiger Cloud accent
+const GREEN  = '#16a34a';
+const AMBER  = '#f59e0b';
+const CLAUDE = '#d97757';
+const GRAF   = '#f46800';
+const MONO   = "font-family:'JetBrains Mono',monospace";
+
+// ───────────────────────── steps ─────────────────────────
+const STEPS = [
+  { label: 'The problem', scene: 'cum', stage: 1,
+    headline: 'Your DevOps tools already produce time-series data',
+    subtext: 'CI runs, deployments, incidents. Thousands of rows a day, every one of them time-stamped. Where do they go?' },
+  { label: 'Tiger Data setup', scene: 'cum', stage: 2,
+    headline: 'Create the database on Tiger Cloud',
+    subtext: 'Prerequisite: psql on your machine (Mac, Windows and Linux steps in the repo README). Then sign up with the link in the description. No credit card, $1,000 credit for 30 days.',
+    run: 'psql "$TIGER_URL" -c <span class="h">"SELECT version();"</span>' },
+  { label: 'Postgres vs TimescaleDB', scene: 'whatIsTimescale',
+    headline: 'What did you just create?',
+    subtext: 'Three names on that page, one database. Postgres you already know. TimescaleDB is an extension that teaches Postgres about time. Tiger Cloud runs both and hands you the connection string.' },
+  { label: 'Create the tables', scene: 'cum', stage: 3,
+    headline: 'Create the two tables',
+    subtext: 'A plain CREATE TABLE for deployments and incidents, plus one WITH block. That block is TimescaleDB. The next two slides explain it.',
+    run: 'psql "$TIGER_URL" -f <span class="h">sql/01-schema.sql</span>',
+    cmd: 'CREATE TABLE deployments (...) WITH (tsdb.hypertable, tsdb.partition_column = \'time\', tsdb.chunk_interval = \'30 days\');' },
+  { label: 'What is TimescaleDB', scene: 'timescale',
+    headline: 'Postgres, plus an extension, hosted for you',
+    subtext: 'One database. TimescaleDB is installed inside Postgres like PostGIS is. Tiger Cloud runs it and gave you the connection string.',
+    run: 'psql "$TIGER_URL" -c <span class="h">"SELECT extname, extversion FROM pg_extension WHERE extname = \'timescaledb\';"</span>' },
+  { label: 'What is a hypertable', scene: 'hypertable',
+    headline: 'A hypertable is one table to you, many chunks to Postgres',
+    subtext: 'You keep one table name and plain SQL. TimescaleDB splits the rows into time chunks underneath, and every later lab builds on that.' },
+  { label: 'The records', scene: 'records',
+    headline: 'What goes into each table',
+    subtext: 'One row per deploy, one row per incident. The highlighted columns are all the DORA math needs.',
+    run: 'cat <span class="h">sql/01-schema.sql</span>' },
+  { label: 'The generator', scene: 'generator',
+    headline: 'Generate six months of events',
+    subtext: 'Pure SQL. generate_series() makes the timeline, random() decides what happened. Fridays fail more on purpose.',
+    run: 'psql "$TIGER_URL" -f <span class="h">sql/02-generate.sql</span>' },
+  { label: 'Load events', scene: 'cum', stage: 4,
+    headline: 'Events are in, chunks were created for you',
+    subtext: 'About 65,000 deployments and 1,600 incidents. Seven chunks each, one per month.',
+    run: 'psql "$TIGER_URL" -c <span class="h">"SELECT hypertable_name, num_chunks FROM timescaledb_information.hypertables;"</span>' },
+  { label: 'Why 7 chunks', scene: 'chunks',
+    headline: 'Six months of data, seven chunks. Why?',
+    subtext: 'Chunk boundaries sit on a fixed 30-day grid, like calendar months. Your data started partway through a window, so it touches seven.',
+    run: 'psql "$TIGER_URL" -f <span class="h">sql/chunks.sql</span>',
+    cmd: 'SELECT chunk_name, range_start::date, range_end::date FROM timescaledb_information.chunks WHERE hypertable_name = \'deployments\';' },
+  { label: 'What is DORA', scene: 'doraIntro',
+    headline: 'DORA: four questions about how your team ships',
+    subtext: 'From Google\'s DevOps Research and Assessment program. Two questions about speed, two about stability. All four are answerable from the rows we just inserted.' },
+  { label: 'The DORA script', scene: 'dora',
+    headline: 'Two views answer the four questions',
+    subtext: 'Group the events by day and service, keep the three or four numbers each question needs, and let TimescaleDB keep the result fresh.',
+    run: 'psql "$TIGER_URL" -f <span class="h">sql/03-dora.sql</span>',
+    cmd: 'SELECT day, sum(deploys), sum(failed_deploys), avg(lead_time_hours) FROM dora_daily WHERE day > now() - interval \'7 days\' GROUP BY day;' },
+  { label: 'Reading the results', scene: 'doraResults',
+    headline: 'Reading the results: one week, four answers',
+    subtext: 'Real rows from the two views, all 30 services rolled up per day. Your numbers will differ a little, the generator is random. The shape will not.',
+    run: 'psql "$TIGER_URL" -f <span class="h">sql/06-read-dora.sql</span>' },
+  { label: 'DORA metrics', scene: 'cum', stage: 5,
+    headline: 'DORA metrics as continuous aggregates',
+    subtext: 'Deployment frequency, lead time, change failure rate, MTTR. Computed once, refreshed every hour.',
+    run: 'psql "$TIGER_URL" -f <span class="h">sql/03-dora.sql</span>',
+    cmd: 'CREATE MATERIALIZED VIEW dora_daily WITH (timescaledb.continuous) AS SELECT time_bucket(\'1 day\', time) ...' },
+  { label: 'Why policies', scene: 'whyPolicies',
+    headline: 'The table only grows. Two rules, set once, keep it in shape.',
+    subtext: 'Old rows cost the same as new ones and nobody reads them. A policy is a chore you describe once, and the database runs it on a schedule, forever.' },
+  { label: 'The policies script', scene: 'policies',
+    headline: 'Store it cheaper, then let it go',
+    subtext: 'Two questions an SRE asks about any data: can it be stored cheaper, and when can it be deleted. Both are policies you set once.',
+    run: 'psql "$TIGER_URL" -f <span class="h">sql/04-policies.sql</span>',
+    cmd: 'SELECT * FROM hypertable_columnstore_stats(\'deployments\');   -- size before and after, per hypertable' },
+  { label: 'Reading the results', scene: 'policyResults',
+    headline: 'Reading the results: what the policies did',
+    subtext: 'Your terminal output on the right, what columnstore means on the left. Same SQL on top, four times less storage underneath.',
+    run: 'psql "$TIGER_URL" -f <span class="h">sql/07-read-policies.sql</span>' },
+  { label: 'SRE mindset', scene: 'cum', stage: 6,
+    headline: 'Compress old chunks, drop what you no longer need',
+    subtext: 'Old chunks shrink about 3x. Recent data stays in row storage, so queries stay fast.',
+    run: 'psql "$TIGER_URL" -f <span class="h">sql/04-policies.sql</span>',
+    cmd: 'CALL add_columnstore_policy(\'deployments\', after => INTERVAL \'30 days\');' },
+  { label: 'Claude Code setup', scene: 'claudeSetup',
+    headline: 'Hand the database to Claude Code',
+    subtext: 'Tiger MCP is a small server that gives Claude typed tools for your database. Six commands, then you ask questions in English.',
+    run: 'tiger mcp install' },
+  { label: 'Reading the answer', scene: 'claudeAnswer',
+    headline: 'Claude found the Friday effect on its own',
+    subtext: 'We planted it in the generator and never told Claude. It queried the data, checked significance, and reported it. Real output below.' },
+  { label: 'AI agent', scene: 'cum', stage: 7,
+    headline: 'Claude Code is now part of the platform',
+    subtext: 'Tiger MCP sits between Claude and the database. Read-only on production services, writable on development ones.',
+    run: 'claude --permission-mode default' },
+  { label: 'Dashboard', scene: 'cum', stage: 8,
+    headline: 'Put it on a dashboard',
+    subtext: 'Grafana reads the aggregates. Four panels, four DORA metrics.',
+    run: 'docker run -d -p 3000:3000 grafana/grafana' },
+  { label: 'Done', scene: 'cum', stage: 9,
+    headline: 'Your DevOps metrics platform',
+    subtext: 'One Postgres. Events in, answers out.' },
+];
+
+// ───────────────────────── primitives ─────────────────────────
+function box(x, y, w, h, title, sub, color, opts = {}) {
+  const r = opts.r ?? 14;
+  const fill = opts.fill ?? '#ffffff';
+  const dash = opts.dashed ? `stroke-dasharray="8 6"` : '';
+  const sw = opts.sw ?? 2;
+  let s = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" stroke="${color}" stroke-width="${sw}" ${dash}/>`;
+  if (title) {
+    const ty = sub ? y + h / 2 - 6 : y + h / 2 + 6;
+    s += `<text x="${x + w / 2}" y="${ty}" text-anchor="middle" font-size="${opts.fs ?? 17}" font-weight="700" fill="${opts.tc ?? INK}" ${opts.mono ? `style="${MONO}"` : ''}>${title}</text>`;
+  }
+  if (sub) s += `<text x="${x + w / 2}" y="${y + h / 2 + 16}" text-anchor="middle" font-size="12.5" fill="${SOFT}">${sub}</text>`;
+  return s;
+}
+function chip(x, y, w, text, color, opts = {}) {
+  const h = opts.h ?? 34;
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="17" fill="${color}14" stroke="${color}" stroke-width="1.5"/>
+          <text x="${x + w / 2}" y="${y + h / 2 + 5}" text-anchor="middle" font-size="13" font-weight="600" fill="${color}" ${opts.mono ? `style="${MONO}"` : ''}>${text}</text>`;
+}
+function label(x, y, text, opts = {}) {
+  const w = text.length * 9.4 + 14;
+  const bg = opts.bg ? `<rect x="${x - 7}" y="${y - 13}" width="${w}" height="18" rx="4" fill="${opts.bg}"/>` : '';
+  return bg + `<text x="${x}" y="${y}" text-anchor="${opts.anchor ?? 'start'}" font-size="${opts.fs ?? 12}" font-weight="${opts.fw ?? 700}" fill="${opts.c ?? SOFT}" letter-spacing="${opts.ls ?? 1.5}" ${opts.upper === false ? '' : 'style="text-transform:uppercase"'}>${text}</text>`;
+}
+function arrow(x1, y1, x2, y2, color, opts = {}) {
+  const mid = (x1 + x2) / 2;
+  const d = opts.straight ? `M${x1},${y1} L${x2},${y2}` : `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`;
+  const id = 'p' + Math.random().toString(36).slice(2, 8);
+  let s = `<path id="${id}" d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#ah-${opts.mk ?? 'g'})">
+             <animate attributeName="stroke-dashoffset" from="26" to="0" dur="1.2s" repeatCount="indefinite"/>
+           </path>`;
+  if (opts.packet !== false) {
+    s += `<circle r="4" fill="${color}"><animateMotion dur="2.2s" repeatCount="indefinite"><mpath href="#${id}"/></animateMotion></circle>`;
+  }
+  return s;
+}
+function newRing(x, y, w, h) {
+  return `<rect x="${x - 7}" y="${y - 7}" width="${w + 14}" height="${h + 14}" rx="20" fill="none" stroke="${AMBER}" stroke-width="3">
+            <animate attributeName="opacity" values="1;0.35;1" dur="1.8s" repeatCount="indefinite"/>
+          </rect>
+          <rect x="${x + w - 44}" y="${y - 18}" width="52" height="22" rx="11" fill="${AMBER}"/>
+          <text x="${x + w - 18}" y="${y - 3}" text-anchor="middle" font-size="11" font-weight="800" fill="#fff" letter-spacing="1">NEW</text>`;
+}
+
+// ───────────────────────── fixed layout ─────────────────────────
+const L = {
+  src:   { x: 40,  w: 220 },
+  ci:    { y: 140 }, dep: { y: 270 }, inc: { y: 400 },
+  cloud: { x: 380, y: 60, w: 440, h: 490 },
+  ht1:   { x: 410, y: 178, w: 185, h: 62 },
+  ht2:   { x: 625, y: 178, w: 185, h: 62 },
+  ag1:   { x: 410, y: 330, w: 185, h: 62 },
+  ag2:   { x: 625, y: 330, w: 185, h: 62 },
+  pol1:  { x: 410, y: 480, w: 185 },
+  pol2:  { x: 625, y: 480, w: 185 },
+  claude:{ x: 920, y: 130, w: 240, h: 110 },
+  graf:  { x: 920, y: 360, w: 240, h: 110 },
+};
+
+// ───────────────────────── scene ─────────────────────────
+function scene(step) {   // step is 1-based
+  const n = (k) => step === k;   // NEW at this step
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="ah-g" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${LINE}"/></marker>
+    <marker id="ah-i" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${INDIGO}"/></marker>
+    <marker id="ah-c" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${CLAUDE}"/></marker>
+    <marker id="ah-o" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${GRAF}"/></marker>
+  </defs>`;
+
+  // ── Sources (always) ──
+  s += label(L.src.x, 92, 'Your DevOps tools');
+  s += box(L.src.x, L.ci.y,  L.src.w, 70, 'CI runs',     'GitHub Actions, Jenkins', INDIGO);
+  s += box(L.src.x, L.dep.y, L.src.w, 70, 'Deployments', 'version, commit, status', INDIGO);
+  s += box(L.src.x, L.inc.y, L.src.w, 70, 'Incidents',   'opened, resolved, severity', INDIGO);
+
+  // ── Step 1: the question ──
+  if (step === 1) {
+    s += box(L.cloud.x, L.cloud.y, L.cloud.w, L.cloud.h, '', '', LINE, { dashed: true, fill: '#fafafa' });
+    s += `<text x="${L.cloud.x + L.cloud.w / 2}" y="${L.cloud.y + L.cloud.h / 2 - 10}" text-anchor="middle" font-size="110" font-weight="800" fill="#e5e7eb">?</text>`;
+    s += `<text x="${L.cloud.x + L.cloud.w / 2}" y="${L.cloud.y + L.cloud.h / 2 + 60}" text-anchor="middle" font-size="16" fill="${SOFT}">a plain table slows down as rows pile up</text>`;
+    s += arrow(L.src.x + L.src.w, L.ci.y + 35,  L.cloud.x, 220, LINE);
+    s += arrow(L.src.x + L.src.w, L.dep.y + 35, L.cloud.x, 305, LINE);
+    s += arrow(L.src.x + L.src.w, L.inc.y + 35, L.cloud.x, 390, LINE);
+    s += chip(L.src.x, 510, L.src.w, 'thousands of rows / day', SOFT);
+  }
+
+  // ── Step 2+: Tiger Cloud ──
+  if (step >= 2) {
+    s += box(L.cloud.x, L.cloud.y, L.cloud.w, L.cloud.h, '', '', TIGER, { fill: '#fff7ed', sw: 2.5 });
+    s += `<text x="${L.cloud.x + 22}" y="${L.cloud.y + 34}" font-size="19" font-weight="800" fill="${INK}">Tiger Cloud</text>
+          <text x="${L.cloud.x + 22}" y="${L.cloud.y + 54}" font-size="13" fill="${SOFT}">Postgres + TimescaleDB</text>`;
+    if (step === 2) {
+      s += chip(L.cloud.x + 240, L.cloud.y + 18, 180, '$1,000 credit · no card', GREEN);
+      s += `<text x="${L.cloud.x + L.cloud.w / 2}" y="${L.cloud.y + L.cloud.h / 2 + 10}" text-anchor="middle" font-size="16" fill="${SOFT}">one service, one connection string</text>`;
+      s += newRing(L.cloud.x, L.cloud.y, L.cloud.w, L.cloud.h);
+    }
+  }
+
+  // ── Step 3+: hypertables ──
+  if (step >= 3) {
+    s += label(L.ht1.x, L.ht1.y - 28, 'hypertables · chunked by time', { bg: '#fff7ed' });
+    s += box(L.ht1.x, L.ht1.y, L.ht1.w, L.ht1.h, 'deployments', 'segment by service', TIGER, { mono: true, fs: 15 });
+    s += box(L.ht2.x, L.ht2.y, L.ht2.w, L.ht2.h, 'incidents',   'segment by service', TIGER, { mono: true, fs: 15 });
+    if (n(3)) { s += newRing(L.ht1.x, L.ht1.y, L.ht1.w, L.ht1.h); s += newRing(L.ht2.x, L.ht2.y, L.ht2.w, L.ht2.h); }
+  }
+
+  // ── Step 4+: events flow in ──
+  if (step >= 4) {
+    const c = n(4) ? INDIGO : LINE, mk = n(4) ? 'i' : 'g';
+    s += arrow(L.src.x + L.src.w, L.ci.y + 35,  L.ht1.x, L.ht1.y + 24, c, { mk });
+    s += arrow(L.src.x + L.src.w, L.dep.y + 35, L.ht1.x, L.ht1.y + 40, c, { mk });
+    s += arrow(L.src.x + L.src.w, L.inc.y + 35, L.ht2.x, L.ht2.y + 50, c, { mk });
+    if (n(4)) s += chip(L.src.x, 510, L.src.w, '6 months of events', INDIGO);
+  }
+
+  // ── Step 5+: continuous aggregates ──
+  if (step >= 5) {
+    s += arrow(L.ht1.x + L.ht1.w / 2, L.ht1.y + L.ht1.h, L.ag1.x + L.ag1.w / 2, L.ag1.y, n(5) ? TIGER : LINE, { straight: true, packet: false, mk: 'g' });
+    s += arrow(L.ht2.x + L.ht2.w / 2, L.ht2.y + L.ht2.h, L.ag2.x + L.ag2.w / 2, L.ag2.y, n(5) ? TIGER : LINE, { straight: true, packet: false, mk: 'g' });
+    s += label(L.ag1.x, L.ag1.y - 28, 'continuous aggregates · refreshed hourly', { bg: '#fff7ed' });
+    s += box(L.ag1.x, L.ag1.y, L.ag1.w, L.ag1.h, 'dora_daily', 'frequency · lead time · CFR', TIGER, { mono: true, fs: 15 });
+    s += box(L.ag2.x, L.ag2.y, L.ag2.w, L.ag2.h, 'mttr_daily', 'mean time to restore', TIGER, { mono: true, fs: 15 });
+    if (n(5)) { s += newRing(L.ag1.x, L.ag1.y, L.ag1.w, L.ag1.h); s += newRing(L.ag2.x, L.ag2.y, L.ag2.w, L.ag2.h); }
+  }
+
+  // ── Step 6+: policies ──
+  if (step >= 6) {
+    s += label(L.pol1.x, L.pol1.y - 28, 'policies · run on a schedule', { bg: '#fff7ed' });
+    s += chip(L.pol1.x, L.pol1.y, L.pol1.w, 'columnstore after 30 days', GREEN);
+    s += chip(L.pol2.x, L.pol2.y, L.pol2.w, 'retention 12 months', GREEN);
+    if (n(6)) { s += newRing(L.pol1.x, L.pol1.y, L.pol1.w, 34); s += newRing(L.pol2.x, L.pol2.y, L.pol2.w, 34); }
+  }
+
+  // ── Step 7+: Claude Code via Tiger MCP ──
+  if (step >= 7) {
+    s += arrow(L.cloud.x + L.cloud.w, 185, L.claude.x, L.claude.y + 45, n(7) ? CLAUDE : LINE, { mk: n(7) ? 'c' : 'g' });
+    s += arrow(L.claude.x, L.claude.y + 70, L.cloud.x + L.cloud.w, 215, n(7) ? CLAUDE : LINE, { mk: n(7) ? 'c' : 'g', packet: false });
+    s += chip(L.cloud.x + L.cloud.w + 18, 140, 64, 'MCP', CLAUDE, { h: 26 });
+    s += box(L.claude.x, L.claude.y, L.claude.w, L.claude.h, 'Claude Code', '"are Friday deploys riskier?"', CLAUDE);
+    if (n(7)) s += newRing(L.claude.x, L.claude.y, L.claude.w, L.claude.h);
+  }
+
+  // ── Step 8+: Grafana ──
+  if (step >= 8) {
+    s += arrow(L.cloud.x + L.cloud.w, 390, L.graf.x, L.graf.y + 55, n(8) ? GRAF : LINE, { mk: n(8) ? 'o' : 'g' });
+    s += box(L.graf.x, L.graf.y, L.graf.w, L.graf.h, 'Grafana', '4 panels · 4 DORA metrics', GRAF);
+    if (n(8)) s += newRing(L.graf.x, L.graf.y, L.graf.w, L.graf.h);
+  }
+
+  // ── Step 9: CTA ──
+  if (step === 9) {
+    s += chip(380, 566, 440, '$1,000 free credit, link in description', GREEN, { h: 36 });
+  }
+
+  s += '</svg>';
+  return s;
+}
+
+
+// ───────────────────────── scene: the records ─────────────────────────
+function recordCard(x, y, w, title, sub, rows) {
+  const rowH = 44, headH = 70;
+  const h = headH + rows.length * rowH + 16;
+  let s = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" fill="#ffffff" stroke="${TIGER}" stroke-width="2"/>
+           <text x="${x + 24}" y="${y + 34}" font-size="20" font-weight="700" fill="${INK}" style="${MONO}">${title}</text>
+           <text x="${x + 24}" y="${y + 56}" font-size="13" fill="${SOFT}">${sub}</text>
+           <line x1="${x}" y1="${y + headH}" x2="${x + w}" y2="${y + headH}" stroke="${LINE}"/>`;
+  rows.forEach((r, i) => {
+    const ry = y + headH + i * rowH;
+    const bg = r.tag ? `<rect x="${x + 1}" y="${ry + 1}" width="${w - 2}" height="${rowH}" fill="${AMBER}12"/>` : '';
+    s += bg + `<text x="${x + 24}" y="${ry + 28}" font-size="15" font-weight="600" fill="${INK}" style="${MONO}">${r.col}</text>
+               <text x="${x + 210}" y="${ry + 28}" font-size="14" fill="${SOFT}" style="${MONO}">${r.ex}</text>`;
+    if (r.tag) {
+      const tw = r.tag.length * 7.6 + 20;
+      s += `<rect x="${x + w - tw - 16}" y="${ry + 11}" width="${tw}" height="24" rx="12" fill="${AMBER}"/>
+            <text x="${x + w - tw / 2 - 16}" y="${ry + 27}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">${r.tag}</text>`;
+    }
+  });
+  return s;
+}
+function recordsScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">`;
+  s += recordCard(60, 40, 520, 'deployments', 'one row per deploy that reached production', [
+    { col: 'time',        ex: '2026-10-23 14:07',  tag: 'frequency' },
+    { col: 'service',     ex: 'checkout' },
+    { col: 'env',         ex: 'prod' },
+    { col: 'version',     ex: 'v261023.42' },
+    { col: 'commit_time', ex: '2026-10-22 19:31',  tag: 'lead time' },
+    { col: 'status',      ex: 'failed',            tag: 'change failure rate' },
+    { col: 'duration_s',  ex: '312' },
+  ]);
+  s += recordCard(640, 40, 500, 'incidents', 'one row per outage or alert', [
+    { col: 'time',             ex: '2026-10-23 14:20', tag: 'MTTR start' },
+    { col: 'service',          ex: 'checkout' },
+    { col: 'severity',         ex: 'sev1' },
+    { col: 'resolved_at',      ex: '2026-10-23 16:05', tag: 'MTTR end' },
+    { col: 'caused_by_deploy', ex: 'true' },
+  ]);
+  s += `<text x="640" y="400" font-size="14" fill="${SOFT}">Both tables are hypertables, partitioned on <tspan style="${MONO}" font-weight="600">time</tspan>, segmented by <tspan style="${MONO}" font-weight="600">service</tspan>.</text>`;
+  s += `<text x="640" y="426" font-size="14" fill="${SOFT}">Highlighted columns feed the four DORA metrics in step 11.</text>`;
+  s += '</svg>';
+  return s;
+}
+
+// ───────────────────────── scene: the generator ─────────────────────────
+function stepBox(x, y, w, n, title, sub, color) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="84" rx="14" fill="#ffffff" stroke="${color}" stroke-width="2"/>
+          <circle cx="${x + 26}" cy="${y + 26}" r="13" fill="${color}"/>
+          <text x="${x + 26}" y="${y + 31}" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">${n}</text>
+          <text x="${x + 48}" y="${y + 31}" font-size="16" font-weight="700" fill="${INK}" style="${MONO}">${title}</text>
+          <text x="${x + 18}" y="${y + 62}" font-size="12.5" fill="${SOFT}">${sub}</text>`;
+}
+function generatorScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ah-g" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${LINE}"/></marker></defs>`;
+
+  // ── deployments: four numbered steps ──
+  s += label(40, 52, 'deployments · how every row is born');
+  const bx = [40, 330, 620, 910], w = 250, y = 64;
+  s += stepBox(bx[0], y, w, 1, 'generate_series()', 'one time slot per hour, for 180 days', INDIGO);
+  s += stepBox(bx[1], y, w, 2, '× 30 services',     'CROSS JOIN · every possible slot', INDIGO);
+  s += stepBox(bx[2], y, w, 3, 'random() < 0.5',    'keep about half of the slots', INDIGO);
+  s += stepBox(bx[3], y, w, 4, 'fill in the row',   'commit 15 min to 48 h earlier, status', INDIGO);
+  for (let i = 0; i < 3; i++) s += arrow(bx[i] + w, y + 42, bx[i + 1], y + 42, LINE, { straight: true, packet: false, mk: 'g' });
+  // the numbers under each step
+  s += chip(bx[0], 160, w, '4,320 slots', SOFT, { h: 28 });
+  s += chip(bx[1], 160, w, '4,320 × 30 = 129,600 slots', SOFT, { h: 28 });
+  s += chip(bx[2], 160, w, '≈ 65,000 deploys · 12 / service / day', INDIGO, { h: 28 });
+  s += chip(bx[3], 160, w, '~9% fail · Fridays ~22%, on purpose', AMBER, { h: 28 });
+
+  // ── one finished row ──
+  s += label(40, 224, 'one finished row');
+  const cols = [
+    ['time', '2026-10-23 14:07', 190], ['service', 'checkout', 150], ['env', 'prod', 90],
+    ['version', 'v261023.42', 150], ['commit_time', '19 h earlier', 170], ['status', 'failed', 130], ['duration_s', '312', 110],
+  ];
+  let cx = 40;
+  s += `<rect x="40" y="236" width="1120" height="64" rx="12" fill="#ffffff" stroke="${TIGER}" stroke-width="2"/>`;
+  cols.forEach(([c, v, cw], i) => {
+    if (i) s += `<line x1="${cx}" y1="236" x2="${cx}" y2="300" stroke="#f1f5f9"/>`;
+    s += `<text x="${cx + 14}" y="${258}" font-size="11.5" font-weight="700" fill="${SOFT}" letter-spacing="1" style="text-transform:uppercase">${c}</text>
+          <text x="${cx + 14}" y="${284}" font-size="14" font-weight="600" fill="${INK}" style="${MONO}">${v}</text>`;
+    cx += cw;
+  });
+
+  // ── incidents: same shape, compact ──
+  s += label(40, 340, 'incidents · same recipe, different numbers');
+  s += `<rect x="40" y="352" width="1120" height="64" rx="12" fill="#fff7ed" stroke="${TIGER}" stroke-width="2"/>`;
+  s += chip(56,  367, 250, '1 · one slot every 12 hours', TIGER, { h: 34 });
+  s += chip(322, 367, 250, '2 · × 30 services', TIGER, { h: 34 });
+  s += chip(588, 367, 250, '3 · random() < 0.15', TIGER, { h: 34 });
+  s += chip(854, 367, 290, '4 · resolved 10 to 240 min later', TIGER, { h: 34 });
+  s += `<text x="40" y="440" font-size="13" fill="${SOFT}">≈ 1,600 incidents · severity sev1, sev2, sev3 · 40% marked as caused by a deploy</text>`;
+
+  // ── what we analyse later ──
+  s += label(40, 486, 'what these rows let us measure later');
+  s += chip(40,  498, 265, 'deploys per day  →  frequency', GREEN, { h: 34 });
+  s += chip(325, 498, 265, 'time − commit_time  →  lead time', GREEN, { h: 34 });
+  s += chip(610, 498, 265, 'failed ÷ deploys  →  failure rate', GREEN, { h: 34 });
+  s += chip(895, 498, 265, 'resolved_at − time  →  MTTR', GREEN, { h: 34 });
+  s += `<text x="600" y="566" text-anchor="middle" font-size="13.5" font-weight="600" fill="${AMBER}">and the question Claude Code will answer later: are Friday deploys riskier?</text>`;
+  s += '</svg>';
+  return s;
+}
+
+// ───────────────────────── scene: what is DORA ─────────────────────────
+function qCard(x, y, w, n, question, metric, from, elite, color) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="190" rx="14" fill="#ffffff" stroke="${color}" stroke-width="2"/>
+          <circle cx="${x + 28}" cy="${y + 30}" r="14" fill="${color}"/>
+          <text x="${x + 28}" y="${y + 35}" text-anchor="middle" font-size="13" font-weight="800" fill="#fff">${n}</text>
+          <text x="${x + 52}" y="${y + 35}" font-size="17" font-weight="700" fill="${INK}">${question}</text>
+          <text x="${x + 20}" y="${y + 72}" font-size="12" font-weight="700" fill="${SOFT}" letter-spacing="1.5" style="text-transform:uppercase">the metric</text>
+          <text x="${x + 20}" y="${y + 94}" font-size="16" font-weight="700" fill="${color}">${metric}</text>
+          <text x="${x + 20}" y="${y + 124}" font-size="12" font-weight="700" fill="${SOFT}" letter-spacing="1.5" style="text-transform:uppercase">from our rows</text>
+          <text x="${x + 20}" y="${y + 146}" font-size="14" fill="${INK}" style="${MONO}">${from}</text>
+          <text x="${x + 20}" y="${y + 174}" font-size="12.5" fill="${SOFT}">elite teams: ${elite}</text>`;
+}
+function doraIntroScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">`;
+  s += label(40, 52, 'speed · how fast do we deliver?');
+  s += qCard(40,  64, 540, 1, 'How often do we ship?',               'Deployment frequency', 'count deployments, per day',           'several times a day', INDIGO);
+  s += qCard(620, 64, 540, 2, 'How long from commit to production?',  'Lead time for changes', 'time − commit_time, averaged',          'under one day', INDIGO);
+  s += label(40, 300, 'stability · how safely do we deliver?');
+  s += qCard(40,  312, 540, 3, 'How often does a deploy break things?', 'Change failure rate', 'failed deployments ÷ all deployments', 'under 15%', TIGER);
+  s += qCard(620, 312, 540, 4, 'When it breaks, how fast do we recover?', 'Mean time to restore', 'resolved_at − time, from incidents', 'under one hour', TIGER);
+  s += `<text x="600" y="548" text-anchor="middle" font-size="14.5" fill="${SOFT}">Questions 1 to 3 come from the deployments table. Question 4 comes from the incidents table.</text>
+        <text x="600" y="574" text-anchor="middle" font-size="14.5" font-weight="600" fill="${INK}">Most teams cannot answer any of the four. After the next script, you can.</text>`;
+  s += '</svg>';
+  return s;
+}
+
+// ───────────────────────── scene: the DORA script ─────────────────────────
+function viewCard(x, y, w, title, sub, rows, color) {
+  const rowH = 50, h = 70 + rows.length * rowH + 12;
+  let s = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" fill="#ffffff" stroke="${color}" stroke-width="2"/>
+           <text x="${x + 22}" y="${y + 34}" font-size="19" font-weight="700" fill="${INK}" style="${MONO}">${title}</text>
+           <text x="${x + 22}" y="${y + 56}" font-size="12.5" fill="${SOFT}">${sub}</text>
+           <line x1="${x}" y1="${y + 70}" x2="${x + w}" y2="${y + 70}" stroke="${LINE}"/>`;
+  rows.forEach((r, i) => {
+    const ry = y + 70 + i * rowH;
+    if (i) s += `<line x1="${x + 16}" y1="${ry}" x2="${x + w - 16}" y2="${ry}" stroke="#f1f5f9"/>`;
+    s += `<text x="${x + 22}" y="${ry + 22}" font-size="14.5" font-weight="700" fill="${INK}" style="${MONO}">${r[0]}</text>
+          <text x="${x + 22}" y="${ry + 41}" font-size="12.5" fill="${SOFT}" style="${MONO}">${r[1]}</text>`;
+    const tw = r[2].length * 7.4 + 24;
+    s += `<rect x="${x + w - tw - 18}" y="${ry + 13}" width="${tw}" height="26" rx="13" fill="${color}"/>
+          <text x="${x + w - tw / 2 - 18}" y="${ry + 30}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">${r[2]}</text>`;
+  });
+  return s;
+}
+function doraScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ah-g" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${LINE}"/></marker></defs>`;
+  // left lane: deployments → dora_daily
+  s += label(40, 52, 'from deployments · questions 1, 2, 3');
+  s += box(40, 62, 200, 54, 'deployments', '65,000 rows', TIGER, { mono: true, fs: 15 });
+  s += arrow(140, 116, 140, 146, LINE, { straight: true, packet: false, mk: 'g' });
+  s += `<text x="156" y="136" font-size="11.5" font-weight="700" fill="${SOFT}">GROUP BY day, service</text>`;
+  s += viewCard(40, 150, 540, 'dora_daily', 'one row per service per day, three numbers kept', [
+    ['deploys',         'count(*)',                              'Q1 · frequency'],
+    ['failed_deploys',  "count where status <> 'success'",       'Q3 · failure rate'],
+    ['lead_time_hours', 'avg(time - commit_time)',               'Q2 · lead time'],
+  ], INDIGO);
+  // right lane: incidents → mttr_daily
+  s += label(640, 52, 'from incidents · question 4');
+  s += box(640, 62, 200, 54, 'incidents', '1,600 rows', TIGER, { mono: true, fs: 15 });
+  s += arrow(740, 116, 740, 146, LINE, { straight: true, packet: false, mk: 'g' });
+  s += `<text x="756" y="136" font-size="11.5" font-weight="700" fill="${SOFT}">GROUP BY day, service</text>`;
+  s += viewCard(640, 150, 520, 'mttr_daily', 'one row per service per day, two numbers kept', [
+    ['incidents',    'count(*)',                      'how many'],
+    ['mttr_minutes', 'avg(resolved_at - time)',       'Q4 · restore'],
+  ], TIGER);
+
+  // what makes it a continuous aggregate
+  s += label(40, 420, 'why a continuous aggregate and not a normal query');
+  s += `<rect x="40" y="432" width="1120" height="104" rx="14" fill="#fff7ed" stroke="${TIGER}" stroke-width="2"/>`;
+  s += box(60,  448, 350, 72, 'saved, not re-run', 'the GROUP BY result is stored like a table', INDIGO, { fs: 15 });
+  s += box(425, 448, 350, 72, 'refreshed by itself', 'a policy re-computes the last 7 days, hourly', INDIGO, { fs: 15 });
+  s += box(790, 448, 350, 72, 'cheap to read', 'a dashboard reads ~30 rows a day, not 65,000', INDIGO, { fs: 15 });
+  s += `<text x="600" y="568" text-anchor="middle" font-size="14" fill="${SOFT}">A normal materialized view goes stale until you refresh it by hand. A continuous aggregate keeps itself current.</text>`;
+  s += `<text x="600" y="594" text-anchor="middle" font-size="14" font-weight="600" fill="${INK}">Grafana and Claude Code will read these two views, never the raw tables.</text>`;
+  s += '</svg>';
+  return s;
+}
+
+
+// ───────────────────────── helper: metric tile ─────────────────────────
+function tile(x, y, w, title, formula, src, color) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="130" rx="14" fill="#ffffff" stroke="${color}" stroke-width="2"/>
+          <text x="${x + w / 2}" y="${y + 34}" text-anchor="middle" font-size="17" font-weight="700" fill="${INK}">${title}</text>
+          <rect x="${x + 16}" y="${y + 52}" width="${w - 32}" height="32" rx="8" fill="${color}14"/>
+          <text x="${x + w / 2}" y="${y + 73}" text-anchor="middle" font-size="13.5" font-weight="600" fill="${color}" style="${MONO}">${formula}</text>
+          <text x="${x + w / 2}" y="${y + 112}" text-anchor="middle" font-size="12.5" fill="${SOFT}">${src}</text>`;
+}
+
+// ───────────────────────── scene: the policies script ─────────────────────────
+function policiesScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ah-g" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${LINE}"/></marker></defs>`;
+  // 1 measure before
+  s += label(40, 52, '1 · measure before');
+  s += box(40, 70, 220, 62, 'deployments', '8.5 MB · 7 chunks', TIGER, { mono: true, fs: 16 });
+  s += box(40, 170, 220, 62, 'incidents', '472 kB · 7 chunks', TIGER, { mono: true, fs: 16 });
+  // 2 columnstore policy: chunk strip
+  s += label(340, 52, '2 · columnstore policy · chunks older than 30 days');
+  s += arrow(260, 101, 340, 101, LINE, { straight: true, packet: false, mk: 'g' });
+  const months = ['-6 mo', '-5 mo', '-4 mo', '-3 mo', '-2 mo', 'last mo', 'now'];
+  for (let i = 0; i < 7; i++) {
+    const x = 340 + i * 118, compressed = i < 5;
+    s += `<rect x="${x}" y="${70}" width="108" height="62" rx="10" fill="${compressed ? INDIGO : '#ffffff'}" stroke="${INDIGO}" stroke-width="2"/>
+          <text x="${x + 54}" y="${98}" text-anchor="middle" font-size="12.5" font-weight="700" fill="${compressed ? '#fff' : INK}">${compressed ? 'columnstore' : 'rowstore'}</text>
+          <text x="${x + 54}" y="${118}" text-anchor="middle" font-size="11.5" fill="${compressed ? '#e0e7ff' : SOFT}">${months[i]}</text>`;
+  }
+  s += `<text x="340" y="152" font-size="12.5" fill="${SOFT}">compressed, still queryable</text>
+        <text x="1160" y="152" text-anchor="end" font-size="12.5" fill="${SOFT}">row storage: fast inserts, fast recent queries</text>`;
+  // incidents left alone
+  s += arrow(260, 201, 340, 201, LINE, { straight: true, packet: false, mk: 'g' });
+  s += box(340, 170, 820, 62, 'incidents is left in row storage, on purpose', '1,600 rows is too small. Compressing tiny chunks makes them bigger. Knowing when not to use a feature is the senior move.', AMBER, { fs: 16 });
+  // 3 measure after + 4 retention
+  s += label(40, 300, '3 · measure after');
+  s += label(895, 300, '4 · retention');
+  const w = 265, g = 20, y = 318;
+  s += tile(40,               y, w, 'Old chunks',   '6.1 MB  →  1.6 MB',  'ratio 3.8, hypertable_columnstore_stats()', INDIGO);
+  s += tile(40 + (w + g),     y, w, 'Chunks',       '5 of 7 compressed',  'current and last month stay rowstore', INDIGO);
+  s += tile(40 + 2 * (w + g), y, w, 'Whole table',  '8.5 MB  →  4.1 MB',  'hypertable_size(), indexes included', INDIGO);
+  s += tile(40 + 3 * (w + g), y, w, 'Drop raw rows', 'after 12 months',    'the daily aggregates keep the history', GREEN);
+  // 5 jobs
+  s += label(40, 490, '5 · the jobs now scheduled · nothing else to run, ever');
+  s += chip(40,  508, 350, 'policy_compression · deployments · every 12 h', GREEN);
+  s += chip(425, 508, 350, 'policy_retention · deployments · daily', GREEN);
+  s += chip(810, 508, 350, 'policy_retention · incidents · daily', GREEN);
+  s += '</svg>';
+  return s;
+}
+
+
+// ───────────────────────── scene: what is a hypertable ─────────────────────────
+function hypertableScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="ah-g" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${LINE}"/></marker>
+    <marker id="ah-i" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${INDIGO}"/></marker>
+    <marker id="ah-r" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker>
+  </defs>`;
+  // ── left: plain table ──
+  s += label(40, 52, 'plain postgres table');
+  s += box(40, 70, 300, 380, '', '', LINE, { fill: '#f8fafc' });
+  s += `<text x="190" y="104" text-anchor="middle" font-size="17" font-weight="700" fill="${INK}" style="${MONO}">deployments</text>`;
+  for (let i = 0; i < 9; i++) {
+    s += `<rect x="64" y="${124 + i * 34}" width="252" height="24" rx="5" fill="#e2e8f0"/>`;
+  }
+  s += `<text x="190" y="440" text-anchor="middle" font-size="12.5" fill="${SOFT}">one heap, six months of rows</text>`;
+  s += arrow(190, 500, 190, 452, '#dc2626', { straight: true, packet: false, mk: 'r' });
+  s += `<text x="190" y="528" text-anchor="middle" font-size="13" font-weight="600" fill="#dc2626">"last 7 days?"  scans all of it</text>`;
+
+  // ── right: hypertable ──
+  s += label(440, 52, 'hypertable · same name, same sql');
+  s += box(440, 70, 720, 380, '', '', TIGER, { fill: '#fff7ed', sw: 2.5 });
+  s += `<text x="800" y="104" text-anchor="middle" font-size="17" font-weight="700" fill="${INK}" style="${MONO}">deployments</text>
+        <text x="800" y="124" text-anchor="middle" font-size="12.5" fill="${SOFT}">what you query</text>`;
+  const months = ['-6 mo', '-5 mo', '-4 mo', '-3 mo', '-2 mo', 'last mo', 'now'];
+  for (let i = 0; i < 7; i++) {
+    const x = 466 + i * 97, old = i < 5, newest = i === 6;
+    s += `<rect x="${x}" y="200" width="86" height="150" rx="10" fill="${newest ? '#eef2ff' : '#ffffff'}" stroke="${newest ? INDIGO : TIGER}" stroke-width="${newest ? 2.5 : 1.5}"/>
+          <text x="${x + 43}" y="226" text-anchor="middle" font-size="12" font-weight="700" fill="${INK}">chunk ${i + 1}</text>
+          <text x="${x + 43}" y="244" text-anchor="middle" font-size="11" fill="${SOFT}">${months[i]}</text>`;
+    for (let r = 0; r < 4; r++) s += `<rect x="${x + 12}" y="${258 + r * 20}" width="62" height="12" rx="3" fill="${old ? '#fde68a' : '#e2e8f0'}"/>`;
+    // fan-out lines from the table name to each chunk
+    s += `<line x1="800" y1="132" x2="${x + 43}" y2="200" stroke="${LINE}" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+  }
+  s += `<text x="466" y="378" font-size="12.5" fill="${SOFT}">what postgres stores · one chunk per month (chunk_interval = '30 days')</text>`;
+  // old chunks tag
+  s += chip(466, 400, 300, 'old chunks: compress or drop, one at a time', AMBER, { h: 30 });
+  // insert arrow into the newest chunk
+  s += arrow(1110, 425, 1110, 352, INDIGO, { straight: true, packet: false, mk: 'i' });
+  s += `<text x="1150" y="442" text-anchor="end" font-size="12.5" font-weight="600" fill="${INDIGO}">INSERT lands here</text>`;
+  // query arrow touching only the newest chunk
+  s += arrow(900, 500, 1066, 358, GREEN, { straight: true, packet: false, mk: 'g' });
+  s += `<text x="900" y="526" text-anchor="middle" font-size="13" font-weight="600" fill="${GREEN}">"last 7 days?"  touches 1 chunk</text>`;
+
+  // ── bottom: why it matters ──
+  s += label(40, 572, 'why it matters later');
+  s += chip(40,  582, 270, 'fast inserts, always the newest chunk', INDIGO, { h: 26 });
+  s += chip(330, 582, 270, 'time filters skip whole chunks', GREEN, { h: 26 });
+  s += chip(620, 582, 270, 'compression per chunk (lab 6)', AMBER, { h: 26 });
+  s += chip(910, 582, 250, 'retention drops a chunk (lab 6)', AMBER, { h: 26 });
+  s += '</svg>';
+  return s;
+}
+
+
+// ───────────────────────── scene: what is TimescaleDB ─────────────────────────
+function whatIsTimescaleScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">`;
+  // row 1: three names, one database
+  s += label(40, 52, 'what you already know');
+  s += box(40, 64, 350, 96, 'PostgreSQL', 'the database engine · tables, SQL, psql, drivers', INDIGO, { fill: '#eef2ff', sw: 2.5, fs: 20 });
+  s += `<text x="412" y="122" text-anchor="middle" font-size="34" font-weight="800" fill="${SOFT}">+</text>`;
+  s += label(434, 52, 'what is new');
+  s += box(434, 64, 350, 96, 'TimescaleDB', 'an extension inside Postgres that understands time', TIGER, { fill: '#fff7ed', sw: 2.5, fs: 20 });
+  s += `<text x="806" y="122" text-anchor="middle" font-size="34" font-weight="800" fill="${SOFT}">=</text>`;
+  s += label(828, 52, 'where it runs');
+  s += box(828, 64, 352, 96, 'Tiger Cloud', 'that combination, hosted for you · one connection string', GREEN, { fill: '#f0fdf4', sw: 2.5, fs: 20 });
+
+  // row 2: the same events table, two ways
+  const py = 196, ph = 300;
+  // left: plain postgres
+  s += label(40, py - 8, 'plain postgres · an events table');
+  s += `<rect x="40" y="${py}" width="540" height="${ph}" rx="14" fill="#ffffff" stroke="${LINE}" stroke-width="1.5"/>`;
+  s += `<rect x="66" y="${py + 22}" width="488" height="88" rx="8" fill="#f8fafc" stroke="${LINE}" stroke-width="1.5"/>`;
+  for (let i = 0; i < 9; i++) s += `<rect x="78" y="${py + 30 + i * 9}" width="464" height="5" rx="2" fill="${LINE}"/>`;
+  s += label(66, py + 128, 'six months of rows, one heap', { upper: false, ls: 0, fs: 12.5, fw: 600 });
+  s += chip(66, py + 146, 488, 'every question reads the whole heap', SOFT, { h: 34 });
+  s += chip(66, py + 192, 488, 'grows forever · nothing expires by itself', SOFT, { h: 34 });
+  s += chip(66, py + 238, 488, 'daily rollups: you write them and refresh them', SOFT, { h: 34 });
+  // right: with timescaledb
+  s += label(620, py - 8, 'postgres + timescaledb · the same table');
+  s += `<rect x="620" y="${py}" width="560" height="${ph}" rx="14" fill="#ffffff" stroke="${LINE}" stroke-width="1.5"/>`;
+  const months = ['May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct'];
+  months.forEach((m, i) => {
+    const x = 646 + i * 86, y = py + 22, w = 78, h = 88;
+    const newest = i === 5, recent = i === 4;
+    const fill = newest ? '#fff7ed' : recent ? '#ffffff' : '#f1f5f9';
+    const stroke = newest ? TIGER : recent ? INDIGO : LINE;
+    s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="${newest ? 2.5 : 1.5}"/>`;
+    const n = newest ? 7 : recent ? 7 : 4;
+    for (let r = 0; r < n; r++) s += `<rect x="${x + 10}" y="${y + 28 + r * 8}" width="${w - 20}" height="4" rx="2" fill="${newest ? TIGER : recent ? INDIGO : LINE}" opacity="${newest || recent ? 0.55 : 1}"/>`;
+    s += `<text x="${x + w / 2}" y="${y + 18}" text-anchor="middle" font-size="12" font-weight="700" fill="${INK}">${m}</text>`;
+    const tag = newest ? 'new rows' : recent ? 'row storage' : 'compressed';
+    s += `<text x="${x + w / 2}" y="${y + h - 6}" text-anchor="middle" font-size="10" font-weight="600" fill="${newest ? TIGER : recent ? INDIGO : SOFT}">${tag}</text>`;
+  });
+  s += label(646, py + 128, 'the same rows, split by time · one slice per month', { upper: false, ls: 0, fs: 12.5, fw: 600 });
+  s += chip(646, py + 146, 508, '"last 7 days" reads one slice', GREEN, { h: 34 });
+  s += chip(646, py + 192, 508, 'old slices shrink, then expire · on a schedule you set once', GREEN, { h: 34 });
+  s += chip(646, py + 238, 508, 'daily rollups keep themselves fresh', GREEN, { h: 34 });
+
+  // row 3
+  s += chip(40, 516, 1140, 'Same SQL, same psql, same drivers, same backups. Nothing to learn twice, no second database to run.', INDIGO, { h: 36 });
+  s += label(40, 582, 'Question for the next lab: why does the table on the left get slower every month?  Hold that thought.', { upper: false, ls: 0, fs: 14, fw: 700, c: AMBER });
+  s += '</svg>';
+  return s;
+}
+
+function timescaleScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">`;
+  // nested layers
+  s += label(40, 52, 'what you connected to');
+  s += box(40, 64, 540, 480, '', '', TIGER, { fill: '#fff7ed', sw: 2.5 });
+  s += `<text x="66" y="96" font-size="18" font-weight="800" fill="${INK}">Tiger Cloud</text>
+        <text x="66" y="116" font-size="12.5" fill="${SOFT}">managed hosting · backups, monitoring, the connection string</text>`;
+  s += box(66, 134, 488, 390, '', '', INDIGO, { fill: '#ffffff', sw: 2 });
+  s += `<text x="92" y="166" font-size="18" font-weight="800" fill="${INK}">PostgreSQL 18</text>
+        <text x="92" y="186" font-size="12.5" fill="${SOFT}">the database engine · your tables, your SQL, your psql</text>`;
+  s += chip(92, 204, 436, 'deployments · incidents  (ordinary Postgres tables)', INDIGO, { mono: true });
+  s += box(92, 262, 436, 240, '', '', TIGER, { fill: '#fff7ed', sw: 2 });
+  s += `<text x="118" y="294" font-size="18" font-weight="800" fill="${INK}">TimescaleDB 2.31</text>
+        <text x="118" y="314" font-size="12.5" fill="${SOFT}">an extension inside Postgres, like PostGIS adds maps</text>`;
+  s += chip(118, 334, 186, 'hypertables', TIGER);
+  s += chip(322, 334, 186, 'continuous aggregates', TIGER);
+  s += chip(118, 382, 186, 'columnstore compression', TIGER);
+  s += chip(322, 382, 186, 'background policies', TIGER);
+  s += `<text x="118" y="460" font-size="12.5" fill="${SOFT}">it adds abilities to Postgres. It does not replace it.</text>`;
+
+  // comparison
+  s += label(620, 52, 'same database, extra abilities');
+  const rows = [
+    ['partition a table by time', 'by hand, every month', 'automatic · hypertable'],
+    ['daily rollups',             'refresh by hand',      'continuous aggregate'],
+    ['old data',                  'row storage only',     'columnstore, ~3x smaller'],
+    ['expire old data',           'DELETE, then VACUUM',  'policy drops a chunk'],
+  ];
+  const x0 = 620, y0 = 64;
+  s += `<rect x="${x0}" y="${y0}" width="560" height="${44 + rows.length * 60}" rx="14" fill="#ffffff" stroke="${LINE}" stroke-width="1.5"/>`;
+  s += `<text x="${x0 + 190 + 85}" y="${y0 + 28}" text-anchor="middle" font-size="12" font-weight="700" fill="${SOFT}" letter-spacing="1" style="text-transform:uppercase">plain postgres</text>
+        <text x="${x0 + 375 + 85}" y="${y0 + 28}" text-anchor="middle" font-size="12" font-weight="700" fill="${GREEN}" letter-spacing="1" style="text-transform:uppercase">with timescaledb</text>
+        <line x1="${x0}" y1="${y0 + 44}" x2="${x0 + 560}" y2="${y0 + 44}" stroke="${LINE}"/>`;
+  rows.forEach((r, i) => {
+    const y = y0 + 44 + i * 60;
+    if (i) s += `<line x1="${x0}" y1="${y}" x2="${x0 + 560}" y2="${y}" stroke="#f1f5f9"/>`;
+    s += `<text x="${x0 + 18}" y="${y + 36}" font-size="14" font-weight="600" fill="${INK}">${r[0]}</text>`;
+    s += chip(x0 + 190, y + 14, 170, r[1], SOFT, { h: 32 });
+    s += chip(x0 + 375, y + 14, 170, r[2], GREEN, { h: 32 });
+  });
+  s += `<text x="620" y="372" font-size="14" fill="${SOFT}">What stays the same: SQL, psql, drivers, joins, transactions, backups.</text>
+        <text x="620" y="396" font-size="14" fill="${SOFT}">Nothing to learn twice, no second database to run.</text>`;
+  s += chip(620, 420, 560, 'proof: pg_extension lists timescaledb 2.31 inside your Postgres', INDIGO, { h: 34 });
+  s += '</svg>';
+  return s;
+}
+
+
+// ───────────────────────── scene: why 7 chunks ─────────────────────────
+function chunksScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ah-i" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${INDIGO}"/></marker></defs>`;
+  const x0 = 60, W = 150, pxPerDay = W / 30, y = 72, h = 110;
+  // the fixed grid
+  s += label(x0, 52, 'the fixed grid · one 30-day window after another, forever');
+  for (let i = 0; i < 7; i++) {
+    const x = x0 + i * W;
+    s += `<rect x="${x}" y="${y}" width="${W}" height="${h}" fill="${i === 0 || i === 6 ? '#fff7ed' : '#ffffff'}" stroke="${TIGER}" stroke-width="2"/>`;
+    s += `<text x="${x + W / 2}" y="${y + 28}" text-anchor="middle" font-size="13" font-weight="700" fill="${INK}">window ${i + 1}</text>
+          <text x="${x + W / 2}" y="${y + 48}" text-anchor="middle" font-size="11.5" fill="${SOFT}">30 days</text>`;
+    // boundary tick + day label
+    s += `<line x1="${x}" y1="${y + h}" x2="${x}" y2="${y + h + 14}" stroke="${SOFT}" stroke-width="1.5"/>
+          <text x="${x}" y="${y + h + 30}" text-anchor="middle" font-size="11.5" fill="${SOFT}">day ${i * 30}</text>`;
+  }
+  s += `<line x1="${x0 + 7 * W}" y1="${y + h}" x2="${x0 + 7 * W}" y2="${y + h + 14}" stroke="${SOFT}" stroke-width="1.5"/>
+        <text x="${x0 + 7 * W}" y="${y + h + 30}" text-anchor="middle" font-size="11.5" fill="${SOFT}">day 210</text>`;
+  s += `<text x="${x0 - 8}" y="${y + 68}" text-anchor="end" font-size="11.5" fill="${SOFT}">…</text>
+        <text x="${x0 + 7 * W + 8}" y="${y + 68}" text-anchor="start" font-size="11.5" fill="${SOFT}">…</text>`;
+
+  // the data bar: 180 days starting 12 days into window 1
+  const startDay = 12, bx = x0 + startDay * pxPerDay, bw = 180 * pxPerDay, by = 262;
+  s += label(x0, by - 14, 'your data · 180 days, from the oldest generated row to today');
+  s += `<rect x="${bx}" y="${by}" width="${bw}" height="40" rx="8" fill="${INDIGO}"/>
+        <text x="${bx + bw / 2}" y="${by + 25}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">180 days of deployments</text>`;
+  s += `<text x="${bx}" y="${by + 60}" text-anchor="middle" font-size="12" font-weight="600" fill="${INDIGO}">oldest row</text>
+        <text x="${bx + bw}" y="${by + 60}" text-anchor="middle" font-size="12" font-weight="600" fill="${INDIGO}">today</text>`;
+  // dashed guides from bar ends up to the grid
+  s += `<line x1="${bx}" y1="${by}" x2="${bx}" y2="${y + h}" stroke="${INDIGO}" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <line x1="${bx + bw}" y1="${by}" x2="${bx + bw}" y2="${y + h}" stroke="${INDIGO}" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+  // the overlap inside each window = the chunk
+  for (let i = 0; i < 7; i++) {
+    const wx = x0 + i * W, lo = Math.max(wx, bx), hi = Math.min(wx + W, bx + bw);
+    s += `<rect x="${lo}" y="${y + 62}" width="${hi - lo}" height="36" rx="6" fill="${INDIGO}" opacity="0.18"/>`;
+    const days = Math.round((hi - lo) / pxPerDay);
+    s += `<text x="${wx + W / 2}" y="${y + 86}" text-anchor="middle" font-size="12" font-weight="700" fill="${INDIGO}">chunk ${i + 1} · ${days} d</text>`;
+  }
+
+  // the takeaways
+  s += label(x0, 380, 'so');
+  s += chip(x0,        392, 340, 'boundaries never move to fit your data', TIGER, { h: 34 });
+  s += chip(x0 + 360,  392, 340, 'every row lands in exactly one window', TIGER, { h: 34 });
+  s += chip(x0 + 720,  392, 330, '6 × 30 days, started mid-window  →  7', INDIGO, { h: 34 });
+  s += `<text x="600" y="470" text-anchor="middle" font-size="14" fill="${SOFT}">Chunks 1 and 7 are partial. Chunk 7 is still filling: every new INSERT lands there until day 210.</text>`;
+  s += `<text x="600" y="496" text-anchor="middle" font-size="14" fill="${SOFT}">That is why compression and retention work per chunk: a policy acts on a whole window at once.</text>`;
+  s += '</svg>';
+  return s;
+}
+
+
+// ───────────────────────── scene: reading the DORA results ─────────────────────────
+function resultTable(x, y, cols, rows, hi) {
+  const rowH = 34, headH = 36, w = cols.reduce((a, c) => a + c[1], 0);
+  let s = `<rect x="${x}" y="${y}" width="${w}" height="${headH + rows.length * rowH}" rx="12" fill="#ffffff" stroke="${LINE}" stroke-width="1.5"/>`;
+  let cx = x;
+  cols.forEach(c => { s += `<text x="${cx + c[1] / 2}" y="${y + 24}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${SOFT}" letter-spacing="1" style="text-transform:uppercase">${c[0]}</text>`; cx += c[1]; });
+  s += `<line x1="${x}" y1="${y + headH}" x2="${x + w}" y2="${y + headH}" stroke="${LINE}"/>`;
+  rows.forEach((r, i) => {
+    const ry = y + headH + i * rowH;
+    if (i === hi) s += `<rect x="${x + 1}" y="${ry}" width="${w - 2}" height="${rowH}" fill="#fef2f2"/>`;
+    let cx = x;
+    r.forEach((v, j) => {
+      s += `<text x="${cx + cols[j][1] / 2}" y="${ry + 23}" text-anchor="middle" font-size="14" font-weight="${i === hi && j === 3 ? 800 : 500}" fill="${i === hi && j === 3 ? '#dc2626' : INK}" style="${MONO}">${v}</text>`;
+      cx += cols[j][1];
+    });
+  });
+  return s;
+}
+function callout(x, y, w, n, text, color) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="54" rx="12" fill="${color}14" stroke="${color}" stroke-width="1.5"/>
+          <circle cx="${x + 22}" cy="${y + 27}" r="12" fill="${color}"/>
+          <text x="${x + 22}" y="${y + 31}" text-anchor="middle" font-size="12" font-weight="800" fill="#fff">${n}</text>
+          <text x="${x + 44}" y="${y + 31}" font-size="13" font-weight="600" fill="${INK}">${text}</text>`;
+}
+function doraResultsScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">`;
+  // left: dora_daily
+  s += label(40, 52, 'dora_daily · questions 1, 2, 3');
+  s += resultTable(40, 62,
+    [['day', 130], ['deploys', 100], ['failed', 90], ['failure %', 110], ['lead time h', 120]],
+    [['Sun 18 Oct', '372', '35', '9.4', '24.8'],
+     ['Mon 19 Oct', '362', '26', '7.2', '24.3'],
+     ['Tue 20 Oct', '388', '36', '9.3', '23.1'],
+     ['Wed 21 Oct', '359', '33', '9.2', '24.2'],
+     ['Thu 22 Oct', '354', '29', '8.2', '25.0'],
+     ['Fri 23 Oct', '362', '91', '25.1', '24.4'],
+     ['Sat 24 Oct', '325', '28', '8.6', '25.9']], 5);
+  s += callout(40, 350, 550, 1, '~360 deploys a day across 30 services ≈ 12 each. Elite territory.', INDIGO);
+  s += callout(40, 414, 550, 2, 'Lead time ~24 h, commit to production. Right on the elite border.', INDIGO);
+  s += callout(40, 478, 550, 3, 'Friday: 25% failed against ~9% the rest of the week. The planted twist.', '#dc2626');
+
+  // right: mttr_daily
+  s += label(640, 52, 'mttr_daily · question 4');
+  s += resultTable(640, 62,
+    [['day', 130], ['incidents', 110], ['restore min', 130]],
+    [['Sun 18 Oct', '11', '116'],
+     ['Mon 19 Oct', '9',  '102'],
+     ['Tue 20 Oct', '11', '143'],
+     ['Wed 21 Oct', '10', '122'],
+     ['Thu 22 Oct', '11', '138'],
+     ['Fri 23 Oct', '8',  '135'],
+     ['Sat 24 Oct', '7',  '82']], -1);
+  s += callout(640, 350, 520, 4, 'About 2 hours to restore. Elite is under 1 hour: "high", not "elite".', TIGER);
+  s += `<text x="640" y="440" font-size="13.5" fill="${SOFT}">How to read any row: deploys is a count, failure % is failed ÷ deploys,</text>
+        <text x="640" y="462" font-size="13.5" fill="${SOFT}">lead time averages time − commit_time, restore averages resolved_at − time.</text>
+        <text x="640" y="500" font-size="13.5" font-weight="600" fill="${INK}">Each table is one query over a view, about 30 rows a day, not 65,000.</text>
+        <text x="640" y="524" font-size="13.5" fill="${SOFT}">Per-service breakdown, trends and the Friday proof come later with Claude Code.</text>`;
+  s += '</svg>';
+  return s;
+}
+
+
+// ───────────────────────── scene: reading the policy results ─────────────────────────
+function miniGrid(x, y, byColumn) {
+  // 4 rows × 4 columns of cells. Row colours in rowstore, column colours in columnstore.
+  const cols = ['time', 'service', 'status', 'dur'], colC = [INDIGO, TIGER, GREEN, AMBER];
+  const cw = 60, ch = 22, gap = 4;
+  let s = '';
+  cols.forEach((c, j) => s += `<text x="${x + j * (cw + gap) + cw / 2}" y="${y - 6}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${SOFT}">${c}</text>`);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    const color = byColumn ? colC[j] : LINE;
+    s += `<rect x="${x + j * (cw + gap)}" y="${y + i * (ch + gap)}" width="${cw}" height="${ch}" rx="4" fill="${color}${byColumn ? '33' : ''}" stroke="${byColumn ? color : SOFT}" stroke-width="1"/>`;
+  }
+  if (!byColumn) for (let i = 0; i < 4; i++) s += `<rect x="${x - 6}" y="${y + i * (ch + gap) - 2}" width="${4 * (cw + gap) + 8}" height="${ch + 4}" rx="6" fill="none" stroke="${INDIGO}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+  else for (let j = 0; j < 4; j++) s += `<rect x="${x + j * (cw + gap) - 3}" y="${y - 3}" width="${cw + 6}" height="${4 * (ch + gap) + 2}" rx="6" fill="none" stroke="${colC[j]}" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+  return s;
+}
+function termLine(x, y, text, color) {
+  return `<text x="${x}" y="${y}" font-size="12.5" fill="${color ?? '#cdd6f4'}" style="${MONO}" xml:space="preserve">${text}</text>`;
+}
+function policyResultsScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">`;
+
+  // ── left: what columnstore means ──
+  s += label(40, 52, 'what columnstore means');
+  s += `<rect x="40" y="62" width="540" height="300" rx="14" fill="#ffffff" stroke="${LINE}" stroke-width="1.5"/>`;
+  s += `<text x="64" y="90" font-size="14" font-weight="700" fill="${INK}">rowstore · the normal way</text>`;
+  s += miniGrid(64, 112, false);
+  s += `<text x="64" y="230" font-size="12" fill="${SOFT}">one event stored whole, row after row.</text>
+        <text x="64" y="246" font-size="12" fill="${SOFT}">best for inserting and reading one deploy.</text>`;
+  s += `<text x="330" y="90" font-size="14" font-weight="700" fill="${INK}">columnstore · the compressed way</text>`;
+  s += miniGrid(330, 112, true);
+  s += `<text x="330" y="230" font-size="12" fill="${SOFT}">each column stored together: all statuses,</text>
+        <text x="330" y="246" font-size="12" fill="${SOFT}">all services. repeated values squeeze down.</text>`;
+  s += `<line x1="64" y1="268" x2="556" y2="268" stroke="${LINE}"/>`;
+  s += `<text x="64" y="292" font-size="13" fill="${INK}">"failed, success, success, success…" packs far smaller than whole rows.</text>
+        <text x="64" y="312" font-size="13" fill="${INK}">Old chunks switch to columnstore. Your SQL does not change.</text>
+        <text x="64" y="340" font-size="13" font-weight="700" fill="${GREEN}">Result on this data: 3.9x smaller.</text>`;
+
+  // ── right: the terminal output ──
+  s += label(620, 52, 'your terminal · psql -f sql/04-policies.sql');
+  s += `<rect x="620" y="62" width="540" height="300" rx="12" fill="#1e1e2e"/>`;
+  const L = (i) => 86 + i * 19;
+  s += termLine(640, L(0),  ' chunks_before | chunks_after | ratio', '#6c7086');
+  s += termLine(640, L(1),  ' 6112 kB       | 1584 kB      |   3.9', '#f9e2af');
+  s += termLine(640, L(3),  ' hypertable_name | compressed_chunks | total_chunks', '#6c7086');
+  s += termLine(640, L(4),  ' deployments     |                 5 |            7', '#a6e3a1');
+  s += termLine(640, L(6),  ' deployments_after', '#6c7086');
+  s += termLine(640, L(7),  ' 4072 kB', '#cdd6f4');
+  s += termLine(640, L(9),  ' job_id | proc_name          | hypertable  | every', '#6c7086');
+  s += termLine(640, L(10), '   1029 | policy_retention   | deployments | 1 day', '#cdd6f4');
+  s += termLine(640, L(11), '   1030 | policy_retention   | incidents   | 1 day', '#cdd6f4');
+  s += termLine(640, L(12), '   1031 | policy_compression | deployments | 12:00:00', '#cdd6f4');
+  s += termLine(640, L(14), ' (first run also prints the size before: ~8.5 MB)', '#6c7086');
+
+  // ── bottom: how to read it ──
+  s += label(40, 392, 'how to read it');
+  s += callout(40,  404, 360, 1, 'Old chunks: 6.1 MB → 1.6 MB, ratio 3.9', INDIGO);
+  s += callout(420, 404, 360, 2, '5 of 7 chunks compressed, newest 2 untouched', INDIGO);
+  s += callout(800, 404, 360, 3, 'Three jobs scheduled. Set once, runs forever', GREEN);
+  s += callout(40,  468, 550, 4, 'incidents: no compression job, on purpose. 472 kB is too small to gain.', AMBER);
+  s += callout(610, 468, 550, 5, 'Retention has not fired yet: nothing is a year old. It will, by itself.', GREEN);
+  s += `<text x="600" y="560" text-anchor="middle" font-size="13.5" fill="${SOFT}">Your sizes will differ a little after you regenerate. The ratio and the 5-of-7 pattern will not.</text>`;
+  s += '</svg>';
+  return s;
+}
+
+// ───────────────────────── scene: why policies ─────────────────────────
+function monthBlock(x, y, w, h, text, fill, stroke, tc, dashed) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5" ${dashed ? 'stroke-dasharray="6 5"' : ''}/>
+          <text x="${x + w / 2}" y="${y + h / 2 + 5}" text-anchor="middle" font-size="12" font-weight="700" fill="${tc}">${text}</text>`;
+}
+function whyPoliciesScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ah-r" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker></defs>`;
+
+  // ── left: without rules ──
+  s += label(40, 52, 'without rules · every month costs the same, forever');
+  s += `<rect x="40" y="62" width="540" height="232" rx="14" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>`;
+  const months = ['-12 mo', '-6 mo', '-5 mo', '-4 mo', '-3 mo', '-2 mo', 'last mo', 'now'];
+  months.forEach((m, i) => s += monthBlock(58 + i * 64, 84, 58, 60, m, '#ffffff', '#dc2626', INK, false));
+  s += `<text x="58" y="170" font-size="12.5" fill="${SOFT}">full price · full size · nobody opens the old ones</text>`;
+  s += `<line x1="58" y1="190" x2="560" y2="190" stroke="#dc2626" stroke-width="2" marker-end="url(#ah-r)"/>
+        <text x="310" y="210" text-anchor="middle" font-size="12" font-weight="600" fill="#dc2626">keeps growing</text>`;
+  s += chip(58,  236, 250, 'expensive', '#dc2626', { h: 32 });
+  s += chip(322, 236, 240, 'cleaned up by hand, at 2 am', '#dc2626', { h: 32 });
+
+  // ── right: with two rules ──
+  s += label(620, 52, 'with two rules · set once, run on a schedule');
+  s += `<rect x="620" y="62" width="540" height="232" rx="14" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>`;
+  // deleted ghost, compressed months (narrow), recent months (full)
+  s += monthBlock(638, 84, 58, 60, '-12 mo', '#ffffff', LINE, SOFT, true);
+  s += `<text x="667" y="164" text-anchor="middle" font-size="11.5" font-weight="600" fill="${SOFT}">deleted</text>`;
+  const comp = ['-6', '-5', '-4', '-3', '-2'];
+  comp.forEach((m, i) => s += monthBlock(712 + i * 40, 84, 32, 60, m, GREEN, GREEN, '#fff', false));
+  s += `<text x="792" y="164" text-anchor="middle" font-size="11.5" font-weight="600" fill="${GREEN}">compressed · ~4x smaller</text>
+        <text x="792" y="180" text-anchor="middle" font-size="11.5" fill="${GREEN}">still queryable</text>`;
+  s += monthBlock(930, 84, 58, 60, 'last mo', '#ffffff', INDIGO, INK, false);
+  s += monthBlock(1000, 84, 58, 60, 'now', '#eef2ff', INDIGO, INK, false);
+  s += `<text x="994" y="164" text-anchor="middle" font-size="11.5" font-weight="600" fill="${INDIGO}">untouched</text>
+        <text x="994" y="180" text-anchor="middle" font-size="11.5" fill="${INDIGO}">new rows land here</text>`;
+  s += chip(638, 206, 250, 'rule 1 · compress after 30 days', GREEN, { h: 32 });
+  s += chip(902, 206, 240, 'rule 2 · delete after 12 months', GREEN, { h: 32 });
+  s += `<text x="638" y="268" font-size="12.5" fill="${SOFT}">history is safe: dora_daily already holds every day's totals</text>`;
+
+  // ── the analogy ──
+  s += `<rect x="40" y="318" width="1120" height="64" rx="14" fill="#fffbeb" stroke="${AMBER}" stroke-width="1.5"/>
+        <text x="600" y="345" text-anchor="middle" font-size="15" font-weight="700" fill="${INK}">Like email: old mail you never open costs the same as today's inbox.</text>
+        <text x="600" y="368" text-anchor="middle" font-size="13.5" fill="${SOFT}">You could zip old folders every month and delete anything over a year, by hand. Or set the rule once. Policies are the rules.</text>`;
+
+  // ── two things to know ──
+  s += label(40, 420, 'two things to know');
+  s += box(40,  432, 540, 96, 'rules work on whole chunks, never on rows', 'find a month that is old enough, compress or drop it in one move', TIGER, { fs: 16 });
+  s += box(620, 432, 540, 96, 'incidents is left alone, on purpose', '1,600 rows: compressing that small makes it bigger. Know when not to use a feature.', AMBER, { fs: 16 });
+  s += `<text x="600" y="570" text-anchor="middle" font-size="14" font-weight="600" fill="${INK}">That is why slide 5 mattered: chunks make these chores cheap and safe.</text>`;
+  s += '</svg>';
+  return s;
+}
+
+
+// ───────────────────────── scene: Claude Code setup ─────────────────────────
+function claudeSetupScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="ah-c" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${CLAUDE}"/></marker></defs>`;
+  // left: what Tiger MCP is
+  s += label(40, 52, 'what tiger mcp is');
+  s += box(40, 64, 200, 90, 'Claude Code', 'you type English', CLAUDE, { fs: 17 });
+  s += arrow(240, 100, 330, 100, CLAUDE, { straight: true, packet: false, mk: 'c' });
+  s += arrow(330, 118, 240, 118, CLAUDE, { straight: true, packet: false, mk: 'c' });
+  s += box(330, 64, 200, 90, 'Tiger MCP', 'typed tools', CLAUDE, { fs: 17 });
+  s += arrow(530, 100, 620, 100, CLAUDE, { straight: true, packet: false, mk: 'c' });
+  s += arrow(620, 118, 530, 118, CLAUDE, { straight: true, packet: false, mk: 'c' });
+  s += box(620, 64, 200, 90, 'Tiger Cloud', 'devops-metrics', TIGER, { fs: 17 });
+  const tools = ['list services', 'run SQL', 'read schema', 'fork service', 'search Tiger docs'];
+  tools.forEach((t, i) => s += chip(40 + i * 158, 172, 148, t, CLAUDE, { h: 28 }));
+  s += `<text x="40" y="228" font-size="13" fill="${SOFT}">Claude never guesses at your data. Every answer comes from a query it ran, and it shows you the SQL.</text>`;
+  s += chip(40,  246, 380, 'read-only on prod services · writable on dev', GREEN, { h: 30 });
+  s += chip(440, 246, 380, 'default mode: Claude asks before each tool', GREEN, { h: 30 });
+
+  // right: the six commands
+  s += label(840, 52, 'the commands, in order');
+  s += `<rect x="840" y="64" width="320" height="212" rx="12" fill="#1e1e2e"/>`;
+  const cmds = [
+    ['1', 'curl -fsSL https://cli.tigerdata.com | sh', 'install the Tiger CLI'],
+    ['2', 'tiger auth login', 'browser sign-in'],
+    ['3', 'tiger mcp install', 'wires Claude Code to Tiger'],
+    ['4', 'tiger db save-password devops-metrics', 'console-made service: give CLI the password'],
+    ['5', 'tiger db ping devops-metrics', 'prove the connection'],
+    ['6', 'claude --permission-mode default', 'from an EMPTY folder'],
+  ];
+  cmds.forEach((c, i) => {
+    const y = 86 + i * 32;
+    s += `<text x="856" y="${y}" font-size="10.5" font-weight="700" fill="#f9e2af" style="${MONO}">${c[0]}</text>
+          <text x="872" y="${y}" font-size="10.5" fill="#cdd6f4" style="${MONO}">${c[1]}</text>
+          <text x="872" y="${y + 13}" font-size="10" fill="#6c7086">${c[2]}</text>`;
+  });
+
+  // bottom: the five questions
+  s += label(40, 318, 'then ask, in this order');
+  const qs = [
+    ['1', 'What tools do you have access to from Tiger MCP?'],
+    ['2', 'What tables and continuous aggregates exist in this service? Summarise them.'],
+    ['3', 'Which service had the highest change failure rate in the last 30 days?'],
+    ['4', 'Are deployments on Fridays more likely to fail than on Mondays? Show me the SQL you ran.'],
+    ['5', 'Check chunk sizes and segment_by on deployments and suggest improvements.'],
+  ];
+  qs.forEach((q, i) => {
+    const y = 330 + i * 44, hot = q[0] === '4';
+    s += `<rect x="40" y="${y}" width="1120" height="36" rx="10" fill="${hot ? CLAUDE + '14' : '#ffffff'}" stroke="${hot ? CLAUDE : LINE}" stroke-width="1.5"/>
+          <circle cx="62" cy="${y + 18}" r="11" fill="${hot ? CLAUDE : SOFT}"/>
+          <text x="62" y="${y + 22}" text-anchor="middle" font-size="11.5" font-weight="800" fill="#fff">${q[0]}</text>
+          <text x="84" y="${y + 23}" font-size="13.5" font-weight="${hot ? 700 : 500}" fill="${INK}">${q[1]}</text>`;
+  });
+  s += `<text x="600" y="572" text-anchor="middle" font-size="13" fill="${SOFT}">Why an empty folder: if Claude can read the generator script it will see the Friday effect in the source instead of finding it in the data.</text>`;
+  s += '</svg>';
+  return s;
+}
+
+// ───────────────────────── scene: Claude's answer ─────────────────────────
+function claudeAnswerScene() {
+  let s = `<svg viewBox="0 0 1200 610" xmlns="http://www.w3.org/2000/svg">`;
+  // the question
+  s += `<rect x="40" y="44" width="1120" height="40" rx="10" fill="#1e1e2e"/>
+        <text x="58" y="69" font-size="14" fill="#a6e3a1" style="${MONO}">&gt;</text>
+        <text x="80" y="69" font-size="14" fill="#cdd6f4" style="${MONO}">Are deployments on Fridays more likely to fail than on Mondays? Show me the SQL you ran.</text>`;
+  // what it did
+  s += label(40, 112, 'what claude did · 4 tool calls');
+  const steps = ['retry the connection', 'check status values and date range', 'compare the days', 'significance + per-service check'];
+  steps.forEach((t, i) => s += chip(40 + i * 282, 122, 270, `${i + 1} · ${t}`, CLAUDE, { h: 30 }));
+
+  // the answer table
+  s += label(40, 184, "claude's answer · 64,754 prod deployments, 27 apr to 24 oct, days in utc");
+  const cols = [['day', 190], ['deploys', 130], ['failed', 120], ['failed %', 130], ['failed or rolled back %', 230]];
+  const rows = [['Mon', '9,167', '520', '5.67%', '8.83%'], ['Tue to Thu, Sat, Sun', '~9,300 each', '~560 each', '5.96 to 6.16%', '8.99 to 9.40%'], ['Fri', '9,321', '1,528', '16.39%', '22.04%']];
+  s += resultTable(40, 196, cols, rows, 2);
+  s += `<text x="60" y="366" font-size="22" font-weight="800" fill="${INK}">Friday deployments fail about <tspan fill="#dc2626">2.9x</tspan> as often as Monday ones.</text>`;
+
+  // findings
+  s += label(40, 402, 'and it checked its own answer');
+  s += callout(40,  414, 360, 1, "Not chance: z = 23.2, far past significance", GREEN);
+  s += callout(420, 414, 360, 2, 'Every service shows it: 1.8x to 4.8x worse', GREEN);
+  s += callout(800, 414, 360, 3, 'Rollbacks too: 526 on Friday vs 289 on Monday', GREEN);
+  s += `<text x="40" y="500" font-size="13" fill="${SOFT}">Caveats it raised by itself: days are counted in UTC, and this shows that Friday failures go up, not why.</text>`;
+
+  // the point
+  s += `<rect x="40" y="518" width="1120" height="64" rx="12" fill="${CLAUDE}14" stroke="${CLAUDE}" stroke-width="1.5"/>
+        <text x="600" y="544" text-anchor="middle" font-size="15" font-weight="700" fill="${INK}">We wrote the Friday effect into the generator. We never told Claude. It found it from the data, with the SQL to prove it.</text>
+        <text x="600" y="567" text-anchor="middle" font-size="13" fill="${SOFT}">Same database, same views, no dashboard built for this question. That is what an agent on top of Postgres buys you.</text>`;
+  s += '</svg>';
+  return s;
+}
+
+// ───────────────────────── render ─────────────────────────
+let step = Math.min(STEPS.length, Math.max(1, parseInt(new URLSearchParams(location.search).get('step') || '1', 10)));
+function render() {
+  const d = STEPS[step - 1];
+  document.getElementById('num').textContent = step;
+  document.getElementById('label').textContent = d.label;
+  document.getElementById('headline').textContent = d.headline;
+  document.getElementById('subtext').textContent = d.subtext;
+  document.getElementById('diagram').innerHTML =
+    d.scene === 'records' ? recordsScene() : d.scene === 'generator' ? generatorScene() : d.scene === 'doraIntro' ? doraIntroScene() : d.scene === 'dora' ? doraScene() : d.scene === 'doraResults' ? doraResultsScene() : d.scene === 'claudeSetup' ? claudeSetupScene() : d.scene === 'claudeAnswer' ? claudeAnswerScene() : d.scene === 'whyPolicies' ? whyPoliciesScene() : d.scene === 'policies' ? policiesScene() : d.scene === 'policyResults' ? policyResultsScene() : d.scene === 'hypertable' ? hypertableScene() : d.scene === 'whatIsTimescale' ? whatIsTimescaleScene() : d.scene === 'timescale' ? timescaleScene() : d.scene === 'chunks' ? chunksScene() : scene(d.stage);
+  const c = document.getElementById('cmd');
+  const lines = [];
+  if (d.run) lines.push('<span class="p">$</span>' + d.run);
+  if (d.cmd) lines.push(d.cmd);
+  if (lines.length) { c.innerHTML = lines.join('\n'); c.classList.remove('hidden'); } else { c.classList.add('hidden'); }
+  const rail = document.getElementById('rail');
+  rail.innerHTML = STEPS.map((_, i) => `<span class="${i + 1 === step ? 'on' : ''}" data-i="${i + 1}"></span>`).join('');
+  rail.querySelectorAll('span').forEach(el => el.onclick = () => { step = +el.dataset.i; render(); });
+  try { history.replaceState(null, '', '?step=' + step); } catch (e) {}
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight' || e.key === ' ') { step = Math.min(STEPS.length, step + 1); render(); }
+  if (e.key === 'ArrowLeft') { step = Math.max(1, step - 1); render(); }
+});
+render();
+</script>
+</body>
+</html>

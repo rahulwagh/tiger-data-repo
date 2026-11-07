@@ -1,0 +1,61 @@
+{
+  "title": "DORA metrics · Postgres for DevOps Engineers",
+  "uid": "dora-metrics",
+  "tags": ["dora", "tiger-data"],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "time": { "from": "now-90d", "to": "now" },
+  "refresh": "1h",
+  "panels": [
+    {
+      "id": 1, "type": "timeseries", "title": "Deployment frequency · deploys per day",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "tigercloud" },
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "fillOpacity": 70, "lineWidth": 1 }, "color": { "mode": "fixed", "fixedColor": "#4f46e5" }, "unit": "short" }, "overrides": [] },
+      "options": { "legend": { "showLegend": false }, "tooltip": { "mode": "single" } },
+      "targets": [{ "refId": "A", "format": "time_series", "rawQuery": true,
+        "rawSql": "SELECT day AS \"time\", sum(deploys) AS deploys FROM dora_daily WHERE $__timeFilter(day) GROUP BY day ORDER BY day" }]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Lead time for changes · hours, commit to production",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "tigercloud" },
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12 }, "color": { "mode": "fixed", "fixedColor": "#4f46e5" }, "unit": "h", "min": 0,
+        "thresholds": { "mode": "absolute", "steps": [{ "color": "transparent", "value": null }, { "color": "red", "value": 24 }] }, "custom.thresholdsStyle": { "mode": "line" } }, "overrides": [] },
+      "options": { "legend": { "showLegend": false }, "tooltip": { "mode": "single" } },
+      "targets": [{ "refId": "A", "format": "time_series", "rawQuery": true,
+        "rawSql": "SELECT day AS \"time\", round(avg(lead_time_hours)::numeric, 1) AS lead_time_h FROM dora_daily WHERE $__timeFilter(day) GROUP BY day ORDER BY day" }]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Change failure rate · % of deploys that failed or rolled back",
+      "gridPos": { "x": 0, "y": 9, "w": 12, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "tigercloud" },
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "thresholdsStyle": { "mode": "line" } }, "color": { "mode": "fixed", "fixedColor": "#f97316" }, "unit": "percent", "min": 0,
+        "thresholds": { "mode": "absolute", "steps": [{ "color": "transparent", "value": null }, { "color": "red", "value": 15 }] } }, "overrides": [] },
+      "options": { "legend": { "showLegend": false }, "tooltip": { "mode": "single" } },
+      "targets": [{ "refId": "A", "format": "time_series", "rawQuery": true,
+        "rawSql": "SELECT day AS \"time\", round(100.0 * sum(failed_deploys) / sum(deploys), 1) AS cfr_pct FROM dora_daily WHERE $__timeFilter(day) GROUP BY day ORDER BY day" }]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Mean time to restore · minutes",
+      "gridPos": { "x": 12, "y": 9, "w": 12, "h": 9 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "tigercloud" },
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "line", "lineWidth": 2, "fillOpacity": 12, "thresholdsStyle": { "mode": "line" } }, "color": { "mode": "fixed", "fixedColor": "#f97316" }, "unit": "m", "min": 0,
+        "thresholds": { "mode": "absolute", "steps": [{ "color": "transparent", "value": null }, { "color": "red", "value": 60 }] } }, "overrides": [] },
+      "options": { "legend": { "showLegend": false }, "tooltip": { "mode": "single" } },
+      "targets": [{ "refId": "A", "format": "time_series", "rawQuery": true,
+        "rawSql": "SELECT day AS \"time\", round(avg(mttr_minutes)::numeric, 0) AS mttr_min FROM mttr_daily WHERE $__timeFilter(day) GROUP BY day ORDER BY day" }]
+    },
+    {
+      "id": 5, "type": "table", "title": "Change failure rate by service · selected range",
+      "gridPos": { "x": 0, "y": 18, "w": 24, "h": 8 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "tigercloud" },
+      "fieldConfig": { "defaults": {}, "overrides": [
+        { "matcher": { "id": "byName", "options": "cfr_pct" }, "properties": [{ "id": "unit", "value": "percent" }, { "id": "custom.cellOptions", "value": { "type": "color-background" } },
+          { "id": "thresholds", "value": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 10 }, { "color": "red", "value": 15 }] } }] } ] },
+      "options": { "sortBy": [{ "displayName": "cfr_pct", "desc": true }] },
+      "targets": [{ "refId": "A", "format": "table", "rawQuery": true,
+        "rawSql": "SELECT service, sum(deploys) AS deploys, round(100.0 * sum(failed_deploys) / sum(deploys), 1) AS cfr_pct FROM dora_daily WHERE $__timeFilter(day) GROUP BY service ORDER BY cfr_pct DESC" }]
+    }
+  ]
+}
