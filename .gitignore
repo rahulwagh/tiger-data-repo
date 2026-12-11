@@ -5,3 +5,9 @@ docs/
 .DS_Store
 .claude/
 tiger-data-notes.txt
+recording/
+post/out/
+post/remotion/node_modules/
+post/remotion/public/clips/
+# video editing pipeline, thumbnails and upload copy: not part of the workshop code
+post/
